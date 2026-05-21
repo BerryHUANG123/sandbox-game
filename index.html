@@ -19,6 +19,12 @@
       <div class="stat" id="stat-energy"><span class="stat-icon">⚡</span><div class="stat-bar"><div class="stat-fill energy-fill"></div></div><span class="stat-val">100</span></div>
       <div class="stat" id="stat-level"><span class="stat-icon">⭐</span><span class="stat-val" id="level-val">1</span></div>
       <div id="day-display">☀️ 第 <span id="day-count">1</span> 天</div>
+      <div id="user-info">
+        <span id="sync-dot" class="sync-dot disconnected"></span>
+        <span id="user-email">未登录</span>
+        <span id="sync-status-text"></span>
+        <button class="user-btn" id="btn-auth-toggle">登录</button>
+      </div>
     </div>
     <div id="event-notification"></div>
   </div>
@@ -59,8 +65,40 @@
     <div id="event-log-content"></div>
   </div>
 
+  <div id="panel-auth" class="game-panel hidden">
+    <div class="panel-header"><span id="auth-title">账号</span> <span class="panel-close" data-panel="auth">✕</span></div>
+    <div id="auth-form">
+      <div id="auth-tabs">
+        <button class="auth-tab active" data-mode="login">登录</button>
+        <button class="auth-tab" data-mode="register">注册</button>
+      </div>
+      <div class="auth-field">
+        <label>邮箱</label>
+        <input type="email" id="auth-email" placeholder="your@email.com" autocomplete="email">
+      </div>
+      <div class="auth-field">
+        <label>密码</label>
+        <input type="password" id="auth-password" placeholder="至少 6 位" autocomplete="current-password">
+      </div>
+      <div id="auth-error" class="auth-error hidden"></div>
+      <button id="btn-auth-submit">登录</button>
+      <div id="auth-loading" class="hidden">⏳ 处理中...</div>
+    </div>
+    <div id="auth-user-info" class="hidden">
+      <div class="auth-user-detail">
+        <span class="auth-user-icon">👤</span>
+        <span id="auth-user-email"></span>
+      </div>
+      <div id="auth-sync-info">
+        <span id="auth-sync-dot" class="sync-dot disconnected"></span>
+        <span id="auth-sync-text">未连接</span>
+      </div>
+      <button id="btn-auth-logout">退出登录</button>
+    </div>
+  </div>
+
   <div id="panel-supabase-config" class="game-panel hidden">
-    <div class="panel-header">Supabase 配置 <span class="panel-close" data-panel="supabase-config">✕</span></div>
+    <div class="panel-header">云存储配置 <span class="panel-close" data-panel="supabase-config">✕</span></div>
     <div class="config-form">
       <label>Supabase URL</label>
       <input type="text" id="supabase-url" placeholder="https://your-project.supabase.co">
@@ -76,7 +114,8 @@
     <button class="menu-btn" data-panel="crafting">🔨 合成 (C)</button>
     <button class="menu-btn" data-panel="save">💾 存档</button>
     <button class="menu-btn" data-panel="event-log">📜 日志</button>
-    <button class="menu-btn" data-panel="supabase-config">☁️ 云配置</button>
+    <button class="menu-btn" data-panel="auth">👤 账号</button>
+    <button class="menu-btn" data-panel="supabase-config">☁️ 配置</button>
   </div>
 
   <div id="loading-screen">

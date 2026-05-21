@@ -834,6 +834,7 @@ class InventoryManager {
       this.renderInventory();
     }
     this.game.updateStats();
+    this.game.supabase.markDirty();
   }
 }
 
@@ -1733,7 +1734,8 @@ class UIManager {
         this.game.togglePanel(panel);
         if (panel === 'crafting') this.game.craftingManager.render();
         if (panel === 'event-log') this.renderEventLog();
-        if (panel === 'supabase-config') this.game.cloudSave.loadConfig();
+        if (panel === 'supabase-config') this.game.supabase.loadConfigIntoUI();
+        if (panel === 'auth') this.game.supabase._updateUI();
       });
     });
 
@@ -1745,7 +1747,42 @@ class UIManager {
     });
 
     $('btn-supabase-connect').addEventListener('click', () => {
-      this.game.cloudSave.connect();
+      const url = $('supabase-url').value.trim();
+      const key = $('supabase-key').value.trim();
+      if (!url || !key) { $('supabase-status').textContent = '❌ 请填写 URL 和 Key'; return; }
+      this.game.supabase.connect(url, key);
+    });
+
+    $('btn-auth-toggle').addEventListener('click', () => {
+      this.game.togglePanel('auth');
+      this.game.supabase._updateUI();
+    });
+
+    $('btn-auth-submit').addEventListener('click', () => {
+      this.handleAuthSubmit();
+    });
+
+    $('btn-auth-logout').addEventListener('click', async () => {
+      await this.game.supabase.signOut();
+      this.game.showNotification('👋 已退出登录');
+    });
+
+    document.querySelectorAll('.auth-tab').forEach(tab => {
+      tab.addEventListener('click', () => {
+        document.querySelectorAll('.auth-tab').forEach(t => t.classList.remove('active'));
+        tab.classList.add('active');
+        const mode = tab.dataset.mode;
+        $('auth-title').textContent = mode === 'login' ? '登录' : '注册';
+        $('btn-auth-submit').textContent = mode === 'login' ? '登录' : '注册';
+        $('auth-error').classList.add('hidden');
+      });
+    });
+
+    $('auth-password').addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') this.handleAuthSubmit();
+    });
+    $('auth-email').addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') $('auth-password').focus();
     });
 
     $('btn-respawn').addEventListener('click', () => {
@@ -1760,6 +1797,45 @@ class UIManager {
     const key = localStorage.getItem('sandbox_supabase_key');
     if (url) $('supabase-url').value = url;
     if (key) $('supabase-key').value = key;
+  }
+
+  async handleAuthSubmit() {
+    const mode = document.querySelector('.auth-tab.active')?.dataset.mode || 'login';
+    const email = $('auth-email').value.trim();
+    const password = $('auth-password').value;
+    const errorEl = $('auth-error');
+    const submitBtn = $('btn-auth-submit');
+    const loadingEl = $('auth-loading');
+
+    errorEl.classList.add('hidden');
+    if (!email || !password) {
+      errorEl.textContent = '请填写邮箱和密码';
+      errorEl.classList.remove('hidden');
+      return;
+    }
+    if (password.length < 6) {
+      errorEl.textContent = '密码至少 6 位';
+      errorEl.classList.remove('hidden');
+      return;
+    }
+
+    submitBtn.disabled = true;
+    loadingEl.classList.remove('hidden');
+    try {
+      if (mode === 'register') {
+        await this.game.supabase.signUp(email, password);
+        this.game.showNotification('📧 注册成功！请查看邮箱确认（或在 Supabase 关闭邮箱确认）');
+      } else {
+        await this.game.supabase.signIn(email, password);
+        this.game.showNotification('✅ 登录成功！');
+        this.game.closeAllPanels();
+      }
+    } catch (e) {
+      errorEl.textContent = e.message;
+      errorEl.classList.remove('hidden');
+    }
+    submitBtn.disabled = false;
+    loadingEl.classList.add('hidden');
   }
 
   renderEventLog() {
@@ -1858,133 +1934,219 @@ class SaveManager {
   }
 }
 
-// ===================== 19. SUPABASE INTEGRATION =====================
-class CloudSave {
+// ===================== 19. SUPABASE AUTH & SYNC =====================
+class SupabaseManager {
   constructor(game) {
     this.game = game;
-    this.supabase = null;
-    this.connected = false;
-    this.playerId = localStorage.getItem('sandbox_player_id') || this.generateId();
-    localStorage.setItem('sandbox_player_id', this.playerId);
+    this.client = null;
+    this.user = null;
+    this.session = null;
+    this.ready = false;
+    this.syncInterval = null;
+    this.realtimeChannel = null;
+    this.lastSyncTime = 0;
+    this.syncDirty = false;
+    this.syncStatus = 'disconnected';
+    this._deferredUI = null;
   }
 
-  generateId() {
-    return 'player_' + Date.now().toString(36) + '_' + Math.random().toString(36).slice(2, 8);
-  }
-
-  loadConfig() {
+  tryAutoConnect() {
     const url = localStorage.getItem('sandbox_supabase_url');
     const key = localStorage.getItem('sandbox_supabase_key');
-    if (url) $('supabase-url').value = url;
-    if (key) $('supabase-key').value = key;
-    if (url && key) {
-      $('supabase-status').textContent = '🔄 配置已加载，点击连接';
-    } else {
-      $('supabase-status').textContent = '请配置 Supabase 连接信息';
-    }
+    if (url && key) return this.connect(url, key, true);
+    return false;
   }
 
-  connect() {
-    const url = $('supabase-url').value.trim();
-    const key = $('supabase-key').value.trim();
-
-    if (!url || !key) {
-      $('supabase-status').textContent = '❌ 请填写 URL 和 Key';
-      return;
-    }
-
-    if (!url.startsWith('https://')) {
-      $('supabase-status').textContent = '❌ URL 必须以 https:// 开头';
-      return;
-    }
-
+  connect(url, key, silent = false) {
     try {
-      this.supabase = supabase.createClient(url, key);
-      localStorage.setItem('sandbox_supabase_url', url);
-      localStorage.setItem('sandbox_supabase_key', key);
-      this.connected = true;
-      $('supabase-status').textContent = '✅ Supabase 连接成功！';
-
-      this.initTable();
-    } catch (e) {
-      $('supabase-status').textContent = '❌ 连接失败: ' + e.message;
-      this.connected = false;
-    }
-  }
-
-  async initTable() {
-    try {
-      const { error } = await this.supabase.from('sandbox_saves').select('id').limit(1);
-      if (error && error.code === '42P01') {
-        $('supabase-status').textContent = '⚠️ 请先在 Supabase 中创建 sandbox_saves 表';
-        return;
+      this.client = supabase.createClient(url, key, {
+        auth: { autoRefreshToken: true, persistSession: true },
+      });
+      this.ready = true;
+      if (!silent) {
+        localStorage.setItem('sandbox_supabase_url', url);
+        localStorage.setItem('sandbox_supabase_key', key);
       }
-    } catch (e) {
-      // Table may not exist, that's OK - we'll handle it on save
-    }
-  }
-
-  async saveToCloud() {
-    if (!this.connected || !this.supabase) {
-      $('save-status').textContent = '❌ 请先连接 Supabase';
-      return false;
-    }
-
-    try {
-      const data = this.game.saveManager.serialize();
-      data.playerId = this.playerId;
-
-      const { error } = await this.supabase.from('sandbox_saves').upsert({
-        player_id: this.playerId,
-        save_data: data,
-        updated_at: new Date().toISOString(),
-      }, { onConflict: 'player_id' });
-
-      if (error) {
-        $('save-status').textContent = '❌ 云端存档失败: ' + error.message;
-        return false;
-      }
-
-      $('save-status').textContent = '✅ 云端存档成功！';
+      this.client.auth.onAuthStateChange((event, session) => {
+        this.session = session;
+        this.user = session?.user || null;
+        if (event === 'SIGNED_IN') this._onSignedIn();
+        else if (event === 'SIGNED_OUT') this._onSignedOut();
+        this._updateUI();
+      });
+      this.client.auth.getSession().then(({ data: { session } }) => {
+        if (session) { this.session = session; this.user = session.user; this._onSignedIn(); this._updateUI(); }
+        this._resolveDeferredUI();
+      });
+      if (!silent) $('supabase-status').textContent = '✅ Supabase 连接成功！';
       return true;
     } catch (e) {
-      $('save-status').textContent = '❌ 云端存档失败: ' + e.message;
+      if (!silent) $('supabase-status').textContent = '❌ 连接失败: ' + e.message;
       return false;
     }
   }
 
-  async loadFromCloud() {
-    if (!this.connected || !this.supabase) {
-      $('save-status').textContent = '❌ 请先连接 Supabase';
-      return false;
-    }
+  _onSignedIn() {
+    this.syncStatus = 'connected';
+    this._startAutoSync();
+    this._setupRealtime();
+    this._syncFromCloud();
+    this._updateUI();
+    this.game.showNotification('☁️ 云端已连接');
+  }
 
+  _onSignedOut() {
+    this.syncStatus = 'disconnected';
+    this._stopAutoSync();
+    this._teardownRealtime();
+    this._updateUI();
+  }
+
+  async signUp(email, password) {
+    if (!this.client) throw new Error('请先连接 Supabase');
+    const { data, error } = await this.client.auth.signUp({ email, password });
+    if (error) throw error;
+    return data;
+  }
+
+  async signIn(email, password) {
+    if (!this.client) throw new Error('请先连接 Supabase');
+    const { data, error } = await this.client.auth.signInWithPassword({ email, password });
+    if (error) throw error;
+    return data;
+  }
+
+  async signOut() {
+    await this.client?.auth.signOut();
+  }
+
+  async _syncToCloud() {
+    if (!this.isAuthenticated || !this.client) return;
+    this.syncStatus = 'syncing';
+    this._updateUI();
     try {
-      const { data, error } = await this.supabase
+      const saveData = this.game.saveManager.serialize();
+      const { error } = await this.client.from('sandbox_saves').upsert({
+        user_id: this.user.id,
+        save_data: saveData,
+        updated_at: new Date().toISOString(),
+      }, { onConflict: 'user_id' });
+      if (error) throw error;
+      this.lastSyncTime = Date.now();
+      this.syncDirty = false;
+      this.syncStatus = 'connected';
+    } catch (e) {
+      console.error('sync failed:', e);
+      this.syncStatus = 'error';
+    }
+    this._updateUI();
+  }
+
+  async _syncFromCloud() {
+    if (!this.isAuthenticated || !this.client) return false;
+    try {
+      const { data, error } = await this.client
         .from('sandbox_saves')
         .select('save_data')
-        .eq('player_id', this.playerId)
-        .single();
-
-      if (error || !data) {
-        $('save-status').textContent = '❌ 云端未找到存档';
-        return false;
-      }
-
+        .eq('user_id', this.user.id)
+        .maybeSingle();
+      if (error || !data?.save_data) return false;
       this.game.saveManager.deserialize(data.save_data);
       this.game.inventoryManager.refresh();
       this.game.updateStats();
-      $('save-status').textContent = '✅ 云端读档成功！';
+      this.game.showNotification('☁️ 云端存档已加载');
       return true;
     } catch (e) {
-      $('save-status').textContent = '❌ 云端读档失败: ' + e.message;
+      console.error('cloud load failed:', e);
       return false;
     }
   }
 
-  clearConnection() {
-    this.supabase = null;
-    this.connected = false;
+  async manualSaveToCloud() {
+    if (!this.isAuthenticated) { $('save-status').textContent = '❌ 请先登录账号'; return false; }
+    await this._syncToCloud();
+    $('save-status').textContent = '✅ 云端存档成功！';
+    return true;
+  }
+
+  async manualLoadFromCloud() {
+    if (!this.isAuthenticated) { $('save-status').textContent = '❌ 请先登录账号'; return false; }
+    const ok = await this._syncFromCloud();
+    $('save-status').textContent = ok ? '✅ 云端读档成功！' : '❌ 云端未找到存档';
+    return ok;
+  }
+
+  _startAutoSync() {
+    this._stopAutoSync();
+    this.syncInterval = setInterval(() => {
+      if (this.isAuthenticated && this.syncDirty) this._syncToCloud();
+    }, 15000);
+  }
+
+  _stopAutoSync() {
+    if (this.syncInterval) { clearInterval(this.syncInterval); this.syncInterval = null; }
+  }
+
+  markDirty() { this.syncDirty = true; }
+
+  _setupRealtime() {
+    if (!this.isAuthenticated || !this.client) return;
+    this.realtimeChannel = this.client.channel('sandbox-sync')
+      .on('postgres_changes',
+        { event: '*', schema: 'public', table: 'sandbox_saves', filter: `user_id=eq.${this.user.id}` },
+        (payload) => {
+          if (payload.eventType === 'UPDATE' && Date.now() - this.lastSyncTime > 3000) {
+            this.game.showNotification('🔄 云端数据已更新');
+            this._syncFromCloud();
+          }
+        }
+      )
+      .subscribe();
+  }
+
+  _teardownRealtime() {
+    if (this.realtimeChannel) { this.client?.removeChannel(this.realtimeChannel); this.realtimeChannel = null; }
+  }
+
+  get isAuthenticated() { return !!this.user; }
+
+  loadConfigIntoUI() {
+    $('supabase-url').value = localStorage.getItem('sandbox_supabase_url') || '';
+    $('supabase-key').value = localStorage.getItem('sandbox_supabase_key') || '';
+  }
+
+  _updateUI() {
+    const dot = $('sync-dot');
+    const email = $('user-email');
+    const authBtn = $('btn-auth-toggle');
+    const syncText = $('sync-status-text');
+    if (dot) dot.className = 'sync-dot ' + (this.isAuthenticated ? this.syncStatus : 'disconnected');
+    if (email) email.textContent = this.isAuthenticated ? (this.user?.email || '已登录') : '未登录';
+    if (authBtn) authBtn.textContent = this.isAuthenticated ? '账号' : '登录';
+    if (syncText) {
+      const m = { connected: '已同步', syncing: '同步中...', disconnected: '', error: '异常' };
+      syncText.textContent = this.isAuthenticated ? (m[this.syncStatus] || '') : '';
+    }
+    const authForm = $('auth-form');
+    const authInfo = $('auth-user-info');
+    const authEmail = $('auth-user-email');
+    const authSyncDot = $('auth-sync-dot');
+    const authSyncText = $('auth-sync-text');
+    if (authForm && authInfo) {
+      if (this.isAuthenticated) {
+        authForm.classList.add('hidden');
+        authInfo.classList.remove('hidden');
+        if (authEmail) authEmail.textContent = this.user?.email || '';
+        if (authSyncDot) authSyncDot.className = 'sync-dot ' + this.syncStatus;
+        if (authSyncText) {
+          const m = { connected: '实时同步中', syncing: '同步中...', disconnected: '未连接', error: '同步异常' };
+          authSyncText.textContent = m[this.syncStatus] || '';
+        }
+      } else {
+        authForm.classList.remove('hidden');
+        authInfo.classList.add('hidden');
+      }
+    }
   }
 }
 
@@ -2001,7 +2163,7 @@ class Game {
     this.inventoryManager = new InventoryManager(this);
     this.craftingManager = new CraftingManager(this);
     this.saveManager = new SaveManager(this);
-    this.cloudSave = new CloudSave(this);
+    this.supabase = new SupabaseManager(this);
     this.uiManager = new UIManager(this);
 
     this.day = 1;
@@ -2026,6 +2188,9 @@ class Game {
 
     this.showLoading('初始化生态系统...');
     this.spawnInitialEntities();
+
+    this.showLoading('连接云服务...');
+    this.supabase.tryAutoConnect();
 
     this.showLoading('准备界面...');
     this.inventoryManager.renderHotbar();
@@ -2121,6 +2286,7 @@ class Game {
     if (this.tick % 10 === 0 && this.player.statsDirty) {
       this.updateStats();
       this.player.statsDirty = false;
+      this.supabase.markDirty();
     }
 
     if (this.tick % 5 === 0) {
@@ -2233,10 +2399,10 @@ class Game {
         this.saveManager.loadFromLocal();
         break;
       case 'save-cloud':
-        this.cloudSave.saveToCloud();
+        this.supabase.manualSaveToCloud();
         break;
       case 'load-cloud':
-        this.cloudSave.loadFromCloud();
+        this.supabase.manualLoadFromCloud();
         break;
       case 'new-game':
         if (confirm('确定开始新游戏？当前进度将丢失（除非已存档）')) {

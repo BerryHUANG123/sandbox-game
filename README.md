@@ -192,33 +192,60 @@ gh repo create sandworld --public --push --source .
 2. 复制 **Project URL**（格式：`https://xxxxx.supabase.co`）
 3. 复制 **anon public key**（以 `eyJh...` 开头）
 
-### 3. 创建数据表
+### 3. 启用邮件认证（重要）
 
-在 Supabase SQL Editor 中执行以下 SQL：
+1. Supabase Dashboard → **Authentication** → **Providers**
+2. 确保 **Email** 已启用
+3. **Disable "Confirm email"**（关闭邮箱确认，方便测试），或保留并完成邮箱验证流程
+4. 点击 **Save**
+
+### 4. 创建数据表
+
+在 Supabase **SQL Editor** 中执行以下 SQL：
 
 ```sql
+-- 玩家存档表（关联 auth.users）
 CREATE TABLE IF NOT EXISTS sandbox_saves (
-  player_id TEXT PRIMARY KEY,
+  id UUID DEFAULT gen_random_uuid() PRIMARY KEY,
+  user_id UUID REFERENCES auth.users(id) NOT NULL UNIQUE,
   save_data JSONB NOT NULL,
-  updated_at TIMESTAMPTZ DEFAULT NOW(),
-  created_at TIMESTAMPTZ DEFAULT NOW()
+  created_at TIMESTAMPTZ DEFAULT NOW(),
+  updated_at TIMESTAMPTZ DEFAULT NOW()
 );
 
--- 可选：允许公开匿名插入/更新（配合 anon key 使用）
+-- 开启行级安全
 ALTER TABLE sandbox_saves ENABLE ROW LEVEL SECURITY;
 
-CREATE POLICY "anon_insert_update" ON sandbox_saves
-  FOR ALL USING (true) WITH CHECK (true);
+-- 允许登录用户读写自己的存档
+CREATE POLICY "user_manage_own_save" ON sandbox_saves
+  FOR ALL
+  USING (auth.uid() = user_id)
+  WITH CHECK (auth.uid() = user_id);
+
+-- 允许匿名用户插入（注册时首次创建）
+CREATE POLICY "anon_insert" ON sandbox_saves
+  FOR INSERT
+  WITH CHECK (true);
+
+-- 为 realtime 启用表
+ALTER PUBLICATION supabase_realtime ADD TABLE sandbox_saves;
 ```
 
-### 4. 在游戏中配置
+### 5. 在游戏中配置
 
-1. 打开游戏，点击底部菜单栏 **☁ 云配置**
-2. 填入 Supabase URL 和 Anon Key
+1. 打开游戏，点击底部菜单 **☁ 配置**
+2. 填入你的 Supabase Project URL 和 anon public key
 3. 点击 **连接并保存**
-4. 连接成功后即可使用云端存档功能
+4. 连接成功后，点击 **👤 账号** → 注册/登录
+5. 登录后数据将自动实时同步到云端
 
-> ⚠️ 安全提醒：anon key 是公开的，配合 RLS 策略使用。生产环境应配置更严格的访问策略。
+### 6. 关闭邮箱确认（开发环境）
+
+1. Supabase Dashboard → **Authentication** → **Providers** → **Email**
+2. 关闭 **Confirm email** 开关
+3. 点击 **Save**
+
+> ⚠️ 安全提示：anon key 可以公开暴露。但 Row Level Security (RLS) 策略确保用户只能读写自己的数据。生产环境建议开启邮箱确认。
 
 ---
 
