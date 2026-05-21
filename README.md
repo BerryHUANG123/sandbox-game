@@ -213,39 +213,44 @@ CREATE TABLE IF NOT EXISTS sandbox_saves (
   updated_at TIMESTAMPTZ DEFAULT NOW()
 );
 
--- 开启行级安全
+-- 开启行级安全（核心安全屏障）
 ALTER TABLE sandbox_saves ENABLE ROW LEVEL SECURITY;
 
--- 允许登录用户读写自己的存档
+-- 用户只能读写自己的数据（auth.uid() 由 Supabase Auth 提供）
 CREATE POLICY "user_manage_own_save" ON sandbox_saves
   FOR ALL
   USING (auth.uid() = user_id)
   WITH CHECK (auth.uid() = user_id);
 
--- 允许匿名用户插入（注册时首次创建）
-CREATE POLICY "anon_insert" ON sandbox_saves
-  FOR INSERT
-  WITH CHECK (true);
-
--- 为 realtime 启用表
+-- 为实时同步启用表
 ALTER PUBLICATION supabase_realtime ADD TABLE sandbox_saves;
 ```
 
-### 5. 在游戏中配置
-
-1. 打开游戏，点击底部菜单 **☁ 配置**
-2. 填入你的 Supabase Project URL 和 anon public key
-3. 点击 **连接并保存**
-4. 连接成功后，点击 **👤 账号** → 注册/登录
-5. 登录后数据将自动实时同步到云端
-
-### 6. 关闭邮箱确认（开发环境）
+### 5. 关闭邮箱确认（开发环境）
 
 1. Supabase Dashboard → **Authentication** → **Providers** → **Email**
 2. 关闭 **Confirm email** 开关
 3. 点击 **Save**
 
-> ⚠️ 安全提示：anon key 可以公开暴露。但 Row Level Security (RLS) 策略确保用户只能读写自己的数据。生产环境建议开启邮箱确认。
+### 关于安全性的说明
+
+**anon key 公开是安全的**，原理如下：
+
+| 密钥类型 | 能否公开 | 权限范围 |
+|----------|----------|----------|
+| `anon public key` | ✅ 可以（已硬编码在代码中） | 受限访问，仅通过 RLS 策略放行的数据 |
+| `service_role key` | ❌ 绝不能公开 | 绕过 RLS，拥有管理员级全部权限 |
+
+**安全防线**（缺一不可）：
+1. **RLS 行级安全** — `auth.uid() = user_id` 确保用户只能操作自己的数据
+2. **Supabase Auth 认证** — 必须登录拿到有效 session，`auth.uid()` 才不为空
+3. **未登录状态** — `auth.uid()` 返回 null，RLS 拒绝一切读写操作
+
+**攻击者拿到 anon key 后能做什么？** 能做什么完全取决于 RLS 策略。当前配置下：
+- 未登录 → 什么也读不到，什么也写不了（RLS 拒绝）
+- 登录为 A → 只能操作 A 自己的存档，无法看 B 的数据
+
+> 这就是 Supabase 的"客户端安全"模型 —— 密钥公开但数据不公开。
 
 ---
 
