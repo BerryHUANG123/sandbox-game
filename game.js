@@ -5,6 +5,9 @@
 // ================================================================
 
 // ===================== 1. CONFIGURATION =====================
+const SUPABASE_URL = 'https://xmfmlzyusiuoaebkoqhs.supabase.co';
+const SUPABASE_ANON_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InhtZm1senl1c2l1b2FlYmtvcWhzIiwicm9sZSI6ImFub24iLCJpYXQiOjE3NzkzNjY2OTQsImV4cCI6MjA5NDk0MjY5NH0.dt6balo8ONYHvJSD7MWWM-UIMb1z-Rhy9Y1SUrATG9Q';
+
 const CFG = {
   TILE_SIZE: 32,
   CHUNK_SIZE: 16,
@@ -1734,7 +1737,6 @@ class UIManager {
         this.game.togglePanel(panel);
         if (panel === 'crafting') this.game.craftingManager.render();
         if (panel === 'event-log') this.renderEventLog();
-        if (panel === 'supabase-config') this.game.supabase.loadConfigIntoUI();
         if (panel === 'auth') this.game.supabase._updateUI();
       });
     });
@@ -1744,13 +1746,6 @@ class UIManager {
         const action = el.dataset.action;
         this.game.handleSaveAction(action);
       });
-    });
-
-    $('btn-supabase-connect').addEventListener('click', () => {
-      const url = $('supabase-url').value.trim();
-      const key = $('supabase-key').value.trim();
-      if (!url || !key) { $('supabase-status').textContent = '❌ 请填写 URL 和 Key'; return; }
-      this.game.supabase.connect(url, key);
     });
 
     $('btn-auth-toggle').addEventListener('click', () => {
@@ -1789,14 +1784,6 @@ class UIManager {
       this.game.respawn();
     });
 
-    this.loadSupabaseConfigFromStorage();
-  }
-
-  loadSupabaseConfigFromStorage() {
-    const url = localStorage.getItem('sandbox_supabase_url');
-    const key = localStorage.getItem('sandbox_supabase_key');
-    if (url) $('supabase-url').value = url;
-    if (key) $('supabase-key').value = key;
   }
 
   async handleAuthSubmit() {
@@ -1947,26 +1934,15 @@ class SupabaseManager {
     this.lastSyncTime = 0;
     this.syncDirty = false;
     this.syncStatus = 'disconnected';
-    this._deferredUI = null;
+    this._initClient();
   }
 
-  tryAutoConnect() {
-    const url = localStorage.getItem('sandbox_supabase_url');
-    const key = localStorage.getItem('sandbox_supabase_key');
-    if (url && key) return this.connect(url, key, true);
-    return false;
-  }
-
-  connect(url, key, silent = false) {
+  _initClient() {
     try {
-      this.client = supabase.createClient(url, key, {
+      this.client = supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY, {
         auth: { autoRefreshToken: true, persistSession: true },
       });
       this.ready = true;
-      if (!silent) {
-        localStorage.setItem('sandbox_supabase_url', url);
-        localStorage.setItem('sandbox_supabase_key', key);
-      }
       this.client.auth.onAuthStateChange((event, session) => {
         this.session = session;
         this.user = session?.user || null;
@@ -1976,13 +1952,9 @@ class SupabaseManager {
       });
       this.client.auth.getSession().then(({ data: { session } }) => {
         if (session) { this.session = session; this.user = session.user; this._onSignedIn(); this._updateUI(); }
-        this._resolveDeferredUI();
       });
-      if (!silent) $('supabase-status').textContent = '✅ Supabase 连接成功！';
-      return true;
     } catch (e) {
-      if (!silent) $('supabase-status').textContent = '❌ 连接失败: ' + e.message;
-      return false;
+      console.error('Supabase init failed:', e);
     }
   }
 
@@ -2110,11 +2082,6 @@ class SupabaseManager {
 
   get isAuthenticated() { return !!this.user; }
 
-  loadConfigIntoUI() {
-    $('supabase-url').value = localStorage.getItem('sandbox_supabase_url') || '';
-    $('supabase-key').value = localStorage.getItem('sandbox_supabase_key') || '';
-  }
-
   _updateUI() {
     const dot = $('sync-dot');
     const email = $('user-email');
@@ -2188,9 +2155,6 @@ class Game {
 
     this.showLoading('初始化生态系统...');
     this.spawnInitialEntities();
-
-    this.showLoading('连接云服务...');
-    this.supabase.tryAutoConnect();
 
     this.showLoading('准备界面...');
     this.inventoryManager.renderHotbar();
