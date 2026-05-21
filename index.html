@@ -1,0 +1,101 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>SandWorld - 沙盒世界</title>
+<link rel="stylesheet" href="style.css">
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+</head>
+<body>
+<div id="game-wrapper">
+  <canvas id="gameCanvas"></canvas>
+
+  <div id="hud-top">
+    <div id="stats-bar">
+      <div class="stat" id="stat-health"><span class="stat-icon">❤</span><div class="stat-bar"><div class="stat-fill health-fill"></div></div><span class="stat-val">100</span></div>
+      <div class="stat" id="stat-hunger"><span class="stat-icon">🍖</span><div class="stat-bar"><div class="stat-fill hunger-fill"></div></div><span class="stat-val">100</span></div>
+      <div class="stat" id="stat-thirst"><span class="stat-icon">💧</span><div class="stat-bar"><div class="stat-fill thirst-fill"></div></div><span class="stat-val">100</span></div>
+      <div class="stat" id="stat-energy"><span class="stat-icon">⚡</span><div class="stat-bar"><div class="stat-fill energy-fill"></div></div><span class="stat-val">100</span></div>
+      <div class="stat" id="stat-level"><span class="stat-icon">⭐</span><span class="stat-val" id="level-val">1</span></div>
+      <div id="day-display">☀️ 第 <span id="day-count">1</span> 天</div>
+    </div>
+    <div id="event-notification"></div>
+  </div>
+
+  <div id="hud-bottom">
+    <div id="hotbar"></div>
+    <div id="controls-hint">WASD移动 | 左键采集 | 右键放置 | E背包 | C合成 | F交互</div>
+  </div>
+
+  <div id="crosshair"></div>
+
+  <div id="panel-inventory" class="game-panel hidden">
+    <div class="panel-header">背包 <span class="panel-close" data-panel="inventory">✕</span></div>
+    <div class="panel-sub">点击物品使用 | 拖到合成台合成</div>
+    <div id="inventory-grid" class="item-grid"></div>
+  </div>
+
+  <div id="panel-crafting" class="game-panel hidden">
+    <div class="panel-header">合成 <span class="panel-close" data-panel="crafting">✕</span></div>
+    <div class="panel-sub">选择配方合成物品</div>
+    <div id="crafting-grid" class="craft-list"></div>
+  </div>
+
+  <div id="panel-save" class="game-panel hidden">
+    <div class="panel-header">存档管理 <span class="panel-close" data-panel="save">✕</span></div>
+    <div id="save-buttons">
+      <button class="btn-save" data-action="save-local">💾 本地存档</button>
+      <button class="btn-save" data-action="load-local">📂 本地读档</button>
+      <button class="btn-save" data-action="save-cloud">☁️ 云端存档</button>
+      <button class="btn-save" data-action="load-cloud">🌐 云端读档</button>
+      <button class="btn-save" data-action="new-game">🔄 新游戏</button>
+    </div>
+    <div id="save-status"></div>
+  </div>
+
+  <div id="panel-event-log" class="game-panel hidden">
+    <div class="panel-header">事件日志 <span class="panel-close" data-panel="event-log">✕</span></div>
+    <div id="event-log-content"></div>
+  </div>
+
+  <div id="panel-supabase-config" class="game-panel hidden">
+    <div class="panel-header">Supabase 配置 <span class="panel-close" data-panel="supabase-config">✕</span></div>
+    <div class="config-form">
+      <label>Supabase URL</label>
+      <input type="text" id="supabase-url" placeholder="https://your-project.supabase.co">
+      <label>Supabase Anon Key</label>
+      <input type="text" id="supabase-key" placeholder="your-anon-key">
+      <button id="btn-supabase-connect">连接并保存</button>
+      <div id="supabase-status"></div>
+    </div>
+  </div>
+
+  <div id="menu-bar">
+    <button class="menu-btn" data-panel="inventory">🎒 背包 (E)</button>
+    <button class="menu-btn" data-panel="crafting">🔨 合成 (C)</button>
+    <button class="menu-btn" data-panel="save">💾 存档</button>
+    <button class="menu-btn" data-panel="event-log">📜 日志</button>
+    <button class="menu-btn" data-panel="supabase-config">☁️ 云配置</button>
+  </div>
+
+  <div id="loading-screen">
+    <div class="loading-content">
+      <h1>🌍 SandWorld</h1>
+      <div class="loading-bar"><div class="loading-fill"></div></div>
+      <p id="loading-text">生成世界中...</p>
+    </div>
+  </div>
+
+  <div id="death-screen" class="hidden">
+    <div class="death-content">
+      <h1>💀 你死了</h1>
+      <p id="death-info"></p>
+      <button id="btn-respawn">重生</button>
+    </div>
+  </div>
+</div>
+
+<script src="game.js"></script>
+</body>
+</html>
